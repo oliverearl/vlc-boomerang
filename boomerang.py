@@ -2,13 +2,14 @@
 
 from array import array
 from fractions import Fraction
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from itertools import chain, islice
 import os
 from pathlib import Path
 import secrets
 import shutil
 import signal
+from socketserver import TCPServer
 import sys
 import tempfile
 from threading import Timer
@@ -138,14 +139,16 @@ def serve(frames, fps):
     first_two = list(islice(frames, 2))
 
     try:
-        listener = HTTPServer(("127.0.0.1", 0), Playback)
+        # HTTPServer resolves a hostname during bind, which can exhaust the
+        # startup timeout. Playback only needs a numeric loopback address.
+        listener = TCPServer(("127.0.0.1", 0), Playback)
     except OSError as error:
         raise PlaybackError(f"Could not start the local stream on 127.0.0.1 (OS error {error.errno}).") from error
     with listener as server:
         server.path = "/" + secrets.token_hex(16) + ".mjpg"
         server.frames = chain(first_two, frames)
         server.connected = False
-        url = f"http://127.0.0.1:{server.server_port}{server.path}"
+        url = f"http://127.0.0.1:{server.server_address[1]}{server.path}"
         # Don't leave a helper behind if VLC closes before opening the stream.
         alarm(15)
         print(f"OK {float(fps):.6f} {url}", flush=True)

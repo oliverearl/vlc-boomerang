@@ -117,6 +117,17 @@ class PlaybackTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ERROR PyAV could not load", result.stdout)
 
+    def test_startup_does_not_resolve_a_hostname(self):
+        def disconnect(server):
+            server.connected = True
+
+        output = StringIO()
+        with patch("socket.getfqdn", side_effect=AssertionError("unexpected lookup")), \
+                patch("boomerang.alarm"), redirect_stdout(output), \
+                patch.object(boomerang.TCPServer, "handle_request", disconnect):
+            boomerang.serve(iter([b"A", b"B"]), 24)
+        self.assertRegex(output.getvalue(), r"^OK 24[.]000000 http://127[.]0[.]0[.]1:[0-9]+/")
+
     def test_distinguishes_video_and_socket_failures(self):
         with tempfile.TemporaryDirectory() as directory:
             clip = Path(directory) / "private.mp4"
@@ -130,7 +141,7 @@ class PlaybackTests(unittest.TestCase):
             make_clip(clip)
             output = StringIO()
             with redirect_stdout(output), patch.object(
-                boomerang, "HTTPServer", side_effect=PermissionError(1, "denied")
+                boomerang, "TCPServer", side_effect=PermissionError(1, "denied")
             ):
                 self.assertEqual(boomerang.main(clip), 1)
             self.assertIn("ERROR Could not start the local stream", output.getvalue())
