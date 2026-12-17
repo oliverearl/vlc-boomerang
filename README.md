@@ -65,8 +65,10 @@ video fails, the error can help identify a file access or decoding problem.
 If both work and VLC still fails, note the exact message in the extension
 dialog. VLC may have different file permissions from Terminal.
 
-Version 0.1.0 showed the same installer suggestion for several startup failures.
-If you see that message or the check reports outdated files, quit VLC, run
+On macOS, older versions could show an installer suggestion or report
+`exit 1` even when the check passed. Python could fail to detect the text
+encoding when launched from VLC. Version 0.1.2 sets a known locale and UTF-8
+mode for the helper only. To update an older installation, quit VLC, run
 `./install.sh` from this checkout and reopen VLC.
 
 ## How it works

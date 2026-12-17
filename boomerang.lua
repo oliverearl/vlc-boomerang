@@ -7,7 +7,7 @@ function descriptor()
         title = title,
         shortdesc = title,
         description = "Loop the current local video forwards and backwards without sound.",
-        version = "0.1.1",
+        version = "0.1.2",
         capabilities = { "input-listener" }
     }
 end
@@ -52,7 +52,9 @@ end
 
 local function start_helper(path)
     local dir = vlc.config.userdatadir() .. "/boomerang-playback"
-    local helper = quote(dir .. "/venv/bin/python3") .. " -I " ..
+    -- Python can fail before running the script under VLC's macOS locale.
+    -- Use a portable locale for this child only and keep UTF-8 filenames.
+    local helper = "LC_ALL=C LANG=C " .. quote(dir .. "/venv/bin/python3") .. " -I -X utf8 " ..
         quote(dir .. "/boomerang.py") .. " " .. quote(path)
     -- Run in the background so closing the startup pipe never waits for
     -- playback to finish. Report failures even if Python cannot start.

@@ -33,6 +33,9 @@ class VLCTests(unittest.TestCase):
             launcher.parent.mkdir(parents=True)
             launcher.write_text(
                 '#!/bin/sh\n'
+                # Simulate Python failing before the script runs under VLC's locale.
+                'if [ "$LC_ALL" != C ] || [ "$LANG" != C ] || '
+                '[ "$1 $2 $3" != "-I -X utf8" ]; then exit 1; fi\n'
                 'if [ -f "$HOME/timeout" ]; then exit 142; fi\n'
                 'if [ -f "$HOME/missing" ]; then exit 127; fi\n'
                 'echo "Warning from the launcher"\n'
@@ -44,7 +47,7 @@ class VLCTests(unittest.TestCase):
             (data / "lua/intf").mkdir()
             shutil.copy(ROOT / "boomerang.lua", data / "lua/extensions")
             shutil.copy(ROOT / "tests/vlc_smoke.lua", data / "lua/intf")
-            clip = home / "A test's $(false) & #1.mp4"
+            clip = home / "A café's $(false) & #1.mp4"
             make_clip(clip, fps=24)
             make_clip(home / "other.mp4", fps=1)
 

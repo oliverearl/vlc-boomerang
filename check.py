@@ -34,7 +34,8 @@ def check(clip):
         raise SystemExit("Missing or inaccessible Python environment. Run ./install.sh.")
 
     started = time.monotonic()
-    with subprocess.Popen([python, "-I", script, clip.resolve()], stdout=subprocess.PIPE,
+    with subprocess.Popen([python, "-I", "-X", "utf8", script, clip.resolve()],
+                          env=dict(os.environ, LC_ALL="C", LANG="C"), stdout=subprocess.PIPE,
                           stdin=subprocess.DEVNULL, bufsize=0) as process:
         try:
             while select.select([process.stdout], [], [], 12)[0]:
