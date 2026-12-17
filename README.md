@@ -36,6 +36,10 @@ update the extension.
 3. The loop starts from the first frame. Use **Pause** and **Play** as usual.
    Press **Stop**, select the extension again, or play another item to exit.
 
+**Keyboard access on macOS** — Press **⌘⇧/** to search the Help menu, type
+`Boom`, then press **↓** and **Return** to toggle Boomerang Playback. This
+uses the built-in menu search and needs no shortcut setup.
+
 Try [the three-second example](examples/A-to-B.mp4). The dot only travels
 from A to B in the file. With Boomerang Playback enabled, it should return
 to A and keep going back and forth.
@@ -43,6 +47,27 @@ to A and keep going back and forth.
 The extension adds a temporary playlist item while it runs. The loop behaves
 like a live stream, so the progress bar cannot seek and the time display may
 stay at zero. Play the original item for normal sound and seeking.
+
+## Check a failed start
+
+From the project folder, run the first command to check the installation with
+the bundled clip. Use the second to check a particular video.
+
+```sh
+python3 check.py
+python3 check.py "/path/to/video.mp4"
+```
+
+The check uses the installed helper and its Python environment. It verifies
+that a video stream starts locally and the helper exits after disconnection.
+It doesn't open VLC or change settings. If the bundled clip works but your
+video fails, the error can help identify a file access or decoding problem.
+If both work and VLC still fails, note the exact message in the extension
+dialog. VLC may have different file permissions from Terminal.
+
+Version 0.1.0 showed the same installer suggestion for several startup failures.
+If you see that message or the check reports outdated files, quit VLC, run
+`./install.sh` from this checkout and reopen VLC.
 
 ## How it works
 

@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,7 +28,17 @@ class VLCTests(unittest.TestCase):
                 data = home / "Library/Application Support/org.videolan.vlc"
             helper = data / "boomerang-playback"
             helper.mkdir(parents=True)
-            (helper / "venv").symlink_to(sys.prefix)
+            # Exercise real shell exit codes and a warning before a valid response.
+            launcher = helper / "venv/bin/python3"
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text(
+                '#!/bin/sh\n'
+                'if [ -f "$HOME/timeout" ]; then exit 142; fi\n'
+                'if [ -f "$HOME/missing" ]; then exit 127; fi\n'
+                'echo "Warning from the launcher"\n'
+                f'exec {shlex.quote(sys.executable)} "$@"\n'
+            )
+            launcher.chmod(0o755)
             shutil.copy(ROOT / "boomerang.py", helper)
             (data / "lua/extensions").mkdir(parents=True)
             (data / "lua/intf").mkdir()
@@ -37,13 +48,20 @@ class VLCTests(unittest.TestCase):
             make_clip(clip, fps=24)
             make_clip(home / "other.mp4", fps=1)
 
+            env = dict(os.environ, HOME=temp, XDG_DATA_HOME=str(home / "share"))
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "check.py"), str(clip)],
+                env=env, capture_output=True, text=True, timeout=20,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Playback check passed", result.stdout)
             result = subprocess.run(
                 [VLC, "--ignore-config", "--no-media-library", "--no-audio",
                  "--vout=dummy", "--no-video-title-show", "--no-osd",
                  "-I", "luaintf", "--lua-intf=vlc_smoke",
                  "--video-filter=scene", "--scene-ratio=1", "--scene-format=png",
                  "--scene-path=" + temp, str(clip)],
-                env=dict(os.environ, HOME=temp, XDG_DATA_HOME=str(home / "share")),
+                env=env,
                 capture_output=True, text=True, timeout=30,
             )
             self.assertIn("BOOMERANG TEST PASSED", result.stdout, result.stdout + result.stderr)

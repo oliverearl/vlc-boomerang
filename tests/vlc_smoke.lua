@@ -21,6 +21,26 @@ local function start()
     input_changed()
 end
 
+local function check_error(flag, expected)
+    local marker = os.getenv("HOME") .. "/" .. flag
+    assert(io.open(marker, "w")):close()
+    local message
+    local original_dialog = vlc.dialog
+    vlc.dialog = function()
+        return {
+            add_label = function(_, text) message = text end,
+            add_button = function() end, show = function() end, delete = function() end
+        }
+    end
+    activate()
+    deactivate()
+    vlc.dialog = original_dialog
+    os.remove(marker)
+    assert(message and message:find(expected, 1, true), message or "No diagnostic")
+    assert(vlc.playlist.status() == "stopped")
+    assert(#vlc.playlist.get("playlist").children == 1)
+end
+
 local function test()
     dofile(vlc.config.userdatadir() .. "/lua/extensions/boomerang.lua")
     assert(descriptor().title == "Boomerang Playback")
@@ -45,6 +65,8 @@ local function test()
 
     -- A lone clip is still available after it ends.
     await(function() return not vlc.input.item() end)
+    check_error("missing", "exit 127")
+    check_error("timeout", "Timed out")
     start()
     deactivate()
     await(function() return not vlc.input.item() end)

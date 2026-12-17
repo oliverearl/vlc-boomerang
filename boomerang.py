@@ -11,11 +11,21 @@ import signal
 import sys
 import tempfile
 
-import av
+try:
+    import av
+except (ImportError, OSError) as error:
+    if __name__ != "__main__":
+        raise
+    print(f"ERROR PyAV could not load ({type(error).__name__}). Run ./install.sh again.")
+    sys.exit(1)
 
 
 MEMORY_CACHE = 32 * 1024**2
 DISK_RESERVE = 1024**3
+
+
+class PlaybackError(Exception):
+    """An actionable message that can be shown in VLC without a file path."""
 
 
 def boomerang(frames, cache):
@@ -35,7 +45,7 @@ def boomerang(frames, cache):
 
     count = len(offsets) - 1
     if count < 2:
-        raise ValueError("Choose a video with at least two frames.")
+        raise PlaybackError("Choose a video with at least two frames.")
 
     # Both endpoints belong to the forward pass. For ABCD, emit CB ABCD CB ...
     while True:
@@ -109,7 +119,11 @@ def serve(frames, fps):
     # Trigger validation and decoding before VLC switches away from the source.
     first_two = list(islice(frames, 2))
 
-    with HTTPServer(("127.0.0.1", 0), Playback) as server:
+    try:
+        listener = HTTPServer(("127.0.0.1", 0), Playback)
+    except OSError as error:
+        raise PlaybackError(f"Could not start the local stream on 127.0.0.1 (OS error {error.errno}).") from error
+    with listener as server:
         server.path = "/" + secrets.token_hex(16) + ".mjpg"
         server.frames = chain(first_two, frames)
         server.connected = False
@@ -123,25 +137,37 @@ def serve(frames, fps):
 
 def play(path):
     if not path.is_file():
-        raise ValueError("Open a readable local video file first.")
+        raise PlaybackError("Open a readable local video file first.")
     with av.open(str(path), options={"protocol_whitelist": "file"}) as video:
         cover = av.stream.Disposition.attached_pic
         stream = next((s for s in video.streams.video if not s.disposition & cover), None)
         if stream is None:
-            raise ValueError("This file has no video track.")
+            raise PlaybackError("This file has no video track.")
         fps = stream.average_rate or stream.guessed_rate or Fraction(30)
         with tempfile.SpooledTemporaryFile(max_size=MEMORY_CACHE) as cache:
             serve(boomerang(jpegs(video, stream, fps), cache), fps)
 
 
-if __name__ == "__main__":
-    # Bound how long the VLC extension can wait for the first status line.
-    signal.alarm(8)
+def main(path):
     try:
-        play(Path(sys.argv[1]))
-    except (av.FFmpegError, OSError):
-        print("ERROR Could not read the video or start local playback.", flush=True)
-        sys.exit(1)
-    except ValueError as error:
-        print(f"ERROR {error}", flush=True)
-        sys.exit(1)
+        play(path)
+        return 0
+    except PlaybackError as error:
+        message = str(error)
+    except PermissionError:
+        message = "Access denied. Check that VLC can read the file and use temporary storage."
+    except av.FFmpegError as error:
+        message = f"Cannot decode this video ({type(error).__name__}, FFmpeg error {error.errno})."
+    except OSError as error:
+        message = f"Cannot read the file or write temporary data (OS error {error.errno})."
+    except Exception as error:
+        # Never pass a raw traceback, path or media metadata through to VLC.
+        message = f"Playback helper failed ({type(error).__name__}, PyAV {av.__version__})."
+    print("ERROR " + message, flush=True)
+    return 1
+
+
+if __name__ == "__main__":
+    # The launcher reports a SIGALRM exit even when native decoding is stuck.
+    signal.alarm(8)
+    sys.exit(main(Path(sys.argv[1])))

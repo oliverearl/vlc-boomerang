@@ -1,7 +1,10 @@
+from contextlib import redirect_stdout
 from fractions import Fraction
-from io import BytesIO
+from io import BytesIO, StringIO
 from itertools import islice
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -70,11 +73,11 @@ class PlaybackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             clip = Path(directory) / "still.mp4"
             make_clip(clip, count=1)
-            with self.assertRaisesRegex(ValueError, "at least two frames"):
+            with self.assertRaisesRegex(boomerang.PlaybackError, "at least two frames"):
                 boomerang.play(clip)
 
     def test_rejects_non_files(self):
-        with self.assertRaisesRegex(ValueError, "local video"):
+        with self.assertRaisesRegex(boomerang.PlaybackError, "local video"):
             boomerang.play(Path("."))
 
     def test_rejects_audio(self):
@@ -83,7 +86,7 @@ class PlaybackTests(unittest.TestCase):
             with wave.open(str(path), "wb") as audio:
                 audio.setparams((1, 2, 8000, 0, "NONE", ""))
                 audio.writeframes(bytes(16000))
-            with self.assertRaisesRegex(ValueError, "no video track"):
+            with self.assertRaisesRegex(boomerang.PlaybackError, "no video track"):
                 boomerang.play(path)
 
     def test_low_disk_space_stops_cache_growth(self):
@@ -93,3 +96,38 @@ class PlaybackTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "temporary storage"):
                 next(boomerang.boomerang([b"test"], cache))
             self.assertEqual(cache.tell(), 0)
+
+    def test_reports_missing_pyav_before_startup(self):
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", boomerang.__file__, "unused"],
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ERROR PyAV could not load", result.stdout)
+
+    def test_distinguishes_video_and_socket_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clip = Path(directory) / "private.mp4"
+            clip.write_bytes(b"broken")
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(boomerang.main(clip), 1)
+            self.assertIn("ERROR Cannot decode this video", output.getvalue())
+            self.assertNotIn(str(clip), output.getvalue())
+
+            make_clip(clip)
+            output = StringIO()
+            with redirect_stdout(output), patch.object(
+                boomerang, "HTTPServer", side_effect=PermissionError(1, "denied")
+            ):
+                self.assertEqual(boomerang.main(clip), 1)
+            self.assertIn("ERROR Could not start the local stream", output.getvalue())
+
+    def test_unexpected_failure_reports_type_without_private_details(self):
+        output = StringIO()
+        with redirect_stdout(output), patch.object(
+            boomerang, "play", side_effect=RuntimeError("private filename")
+        ):
+            self.assertEqual(boomerang.main(Path("unused")), 1)
+        self.assertIn("RuntimeError", output.getvalue())
+        self.assertNotIn("private filename", output.getvalue())

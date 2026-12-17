@@ -7,7 +7,7 @@ function descriptor()
         title = title,
         shortdesc = title,
         description = "Loop the current local video forwards and backwards without sound.",
-        version = "0.1.0",
+        version = "0.1.1",
         capabilities = { "input-listener" }
     }
 end
@@ -29,21 +29,39 @@ local function quote(value)
     return "'" .. value:gsub("'", "'\\''") .. "'"
 end
 
+local function read_startup(pipe)
+    -- A launcher or codec may print a warning before the helper's status line.
+    for line in pipe:lines() do
+        local fps, url = line:match("^OK (%d+%.%d+) (http://127%.0%.0%.1:%d+/%x+%.mjpg)$")
+        if url then return { url = url, fps = fps } end
+        local message = line:match("^ERROR (.+)")
+        if message then return nil, message end
+        local code = tonumber(line:match("^EXIT (%d+)$"))
+        if code == 142 then
+            return nil, "Timed out waiting for the first two frames (8 seconds). Try a local copy."
+        elseif code == 126 or code == 127 or code == 2 then
+            return nil, "Cannot launch the installed Python helper (exit " .. code .. "). Run ./install.sh."
+        elseif code then
+            return nil, "The helper exited before starting playback (exit " .. code .. ")."
+        elseif line:match("^OK ") then
+            return nil, "Unexpected playback response. Update both the extension and its helper."
+        end
+    end
+    return nil, "The helper closed without a response. Run python3 check.py in the project folder."
+end
+
 local function start_helper(path)
     local dir = vlc.config.userdatadir() .. "/boomerang-playback"
-    -- The shell exits immediately. Its child sends one status line, then
-    -- lives only as long as VLC keeps the playback connection open.
-    local command = quote(dir .. "/venv/bin/python3") .. " -I " ..
-        quote(dir .. "/boomerang.py") .. " " .. quote(path) .. " </dev/null &"
+    local helper = quote(dir .. "/venv/bin/python3") .. " -I " ..
+        quote(dir .. "/boomerang.py") .. " " .. quote(path)
+    -- Run in the background so closing the startup pipe never waits for
+    -- playback to finish. Report failures even if Python cannot start.
+    local command = "( " .. helper .. " || printf '\\nEXIT %s\\n' \"$?\" ) </dev/null &"
     local pipe = io.popen(command, "r")
-    local line = pipe and pipe:read("*l") or ""
-    if pipe then pipe:close() end
-    local fps, url = line:match("^OK (%d+%.%d+) (http://127%.0%.0%.1:%d+/%x+%.mjpg)$")
-    if not url then
-        return nil, line:match("^ERROR (.+)") or
-            "Could not start the helper. Run the Boomerang Playback installer again."
-    end
-    return { url = url, fps = fps }
+    if not pipe then return nil, "VLC could not open a pipe to the playback helper." end
+    local stream, message = read_startup(pipe)
+    pipe:close()
+    return stream, message
 end
 
 function activate()
