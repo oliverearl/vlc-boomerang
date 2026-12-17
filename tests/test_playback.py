@@ -35,6 +35,18 @@ def brightness(image):
 
 
 class PlaybackTests(unittest.TestCase):
+    def test_windows_path_argument(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "café & %TEMP%.mp4"
+            path.write_bytes(b"broken")
+            result = subprocess.run(
+                [sys.executable, "-I", "-X", "utf8", boomerang.__file__,
+                 "--hex-path", str(path).encode().hex()],
+                capture_output=True, text=True, timeout=5,
+            )
+            # Decoding should reach the actual file without expanding %TEMP%.
+            self.assertIn("ERROR Cannot decode this video", result.stdout)
+
     def test_two_frames_alternate(self):
         frames = boomerang.boomerang([b"A", b"B"], BytesIO())
         self.assertEqual(b"".join(islice(frames, 7)), b"ABABABA")

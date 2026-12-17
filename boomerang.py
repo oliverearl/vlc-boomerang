@@ -4,24 +4,42 @@ from array import array
 from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import chain, islice
+import os
 from pathlib import Path
 import secrets
 import shutil
 import signal
 import sys
 import tempfile
+from threading import Timer
 
 try:
     import av
 except (ImportError, OSError) as error:
     if __name__ != "__main__":
         raise
-    print(f"ERROR PyAV could not load ({type(error).__name__}). Run ./install.sh again.")
+    print(f"ERROR PyAV could not load ({type(error).__name__}). Run the installer again.")
     sys.exit(1)
 
 
 MEMORY_CACHE = 32 * 1024**2
 DISK_RESERVE = 1024**3
+_timer = None
+
+
+def alarm(seconds):
+    """Bound startup and connection waits even on Windows without SIGALRM."""
+    global _timer
+    if hasattr(signal, "alarm"):
+        signal.alarm(seconds)
+        return
+    if _timer:
+        _timer.cancel()
+        _timer = None
+    if seconds:
+        _timer = Timer(seconds, os._exit, args=(142,))
+        _timer.daemon = True
+        _timer.start()
 
 
 class PlaybackError(Exception):
@@ -101,7 +119,7 @@ class Playback(BaseHTTPRequestHandler):
         if self.path != self.server.path:
             self.send_error(404)
             return
-        signal.alarm(0)
+        alarm(0)
         self.server.connected = True
         self.server.server_close()  # Only the accepted connection is needed.
         self.send_response(200)
@@ -129,7 +147,7 @@ def serve(frames, fps):
         server.connected = False
         url = f"http://127.0.0.1:{server.server_port}{server.path}"
         # Don't leave a helper behind if VLC closes before opening the stream.
-        signal.alarm(15)
+        alarm(15)
         print(f"OK {float(fps):.6f} {url}", flush=True)
         while not server.connected:
             server.handle_request()
@@ -168,6 +186,9 @@ def main(path):
 
 
 if __name__ == "__main__":
-    # The launcher reports a SIGALRM exit even when native decoding is stuck.
-    signal.alarm(8)
-    sys.exit(main(Path(sys.argv[1])))
+    alarm(8)
+    if sys.argv[1:2] == ["--hex-path"]:
+        path = bytes.fromhex(sys.argv[2]).decode("utf-8")
+    else:
+        path = sys.argv[1]
+    sys.exit(main(Path(path)))

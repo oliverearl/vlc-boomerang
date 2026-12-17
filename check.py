@@ -5,9 +5,9 @@ from http.client import HTTPConnection, HTTPException
 import os
 from pathlib import Path
 import re
-import select
 import subprocess
 import sys
+from threading import Timer
 import time
 
 
@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parent
 
 
 def vlc_data():
+    if sys.platform == "win32":
+        return Path(os.environ["APPDATA"]) / "vlc"
     if sys.platform == "darwin":
         return Path.home() / "Library/Application Support/org.videolan.vlc"
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "vlc"
@@ -23,32 +25,39 @@ def vlc_data():
 def check(clip):
     data = vlc_data()
     helper = data / "boomerang-playback"
-    python = helper / "venv/bin/python3"
+    windows = sys.platform == "win32"
+    python = helper / ("venv/Scripts/python.exe" if windows else "venv/bin/python3")
     script = helper / "boomerang.py"
     for installed in (data / "lua/extensions/boomerang.lua", script):
         if not installed.is_file():
-            raise SystemExit(f"Missing {installed.name}. Run ./install.sh.")
+            raise SystemExit(f"Missing {installed.name}. Run the installer again.")
         if installed.read_bytes() != (ROOT / installed.name).read_bytes():
             print(f"Warning: installed {installed.name} differs from this checkout.")
     if not os.access(python, os.X_OK):
-        raise SystemExit("Missing or inaccessible Python environment. Run ./install.sh.")
+        raise SystemExit("Missing or inaccessible Python environment. Run the installer again.")
 
     started = time.monotonic()
-    with subprocess.Popen([python, "-I", "-X", "utf8", script, clip.resolve()],
+    path = str(clip.resolve())
+    args = ["--hex-path", path.encode().hex()] if windows else [path]
+    with subprocess.Popen([python, "-I", "-X", "utf8", script, *args],
                           env=dict(os.environ, LC_ALL="C", LANG="C"), stdout=subprocess.PIPE,
                           stdin=subprocess.DEVNULL, bufsize=0) as process:
+        # Windows select() cannot monitor a subprocess pipe.
+        timeout = Timer(12, process.kill)
+        timeout.start()
         try:
-            while select.select([process.stdout], [], [], 12)[0]:
+            while True:
                 line = process.stdout.readline()
+                if not line and not timeout.is_alive():
+                    raise SystemExit("Timed out waiting for the installed helper.")
                 if not line:
                     raise SystemExit(f"No startup response. Helper exit code {process.wait()}.")
                 if line.startswith(b"ERROR "):
                     raise SystemExit(line.decode().strip())
-                status = re.fullmatch(rb"OK ([\d.]+) http://127\.0\.0\.1:(\d+)(/[a-f0-9]+\.mjpg)\n", line)
+                status = re.fullmatch(rb"OK ([\d.]+) http://127\.0\.0\.1:(\d+)(/[a-f0-9]+\.mjpg)\r?\n", line)
                 if status:
                     break
-            else:
-                raise SystemExit("Timed out waiting for the installed helper.")
+            timeout.cancel()
             fps, port, path = status.groups()
             connection = HTTPConnection("127.0.0.1", int(port), timeout=5)
             try:
@@ -62,6 +71,7 @@ def check(clip):
             if process.wait(timeout=5):
                 raise SystemExit("The helper failed while stopping.")
         finally:
+            timeout.cancel()
             if process.poll() is None:
                 process.kill()
     print("Playback check passed. The helper stopped after disconnect.")

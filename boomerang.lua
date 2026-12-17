@@ -7,7 +7,7 @@ function descriptor()
         title = title,
         shortdesc = title,
         description = "Loop the current local video forwards and backwards without sound.",
-        version = "0.1.2",
+        version = "0.2.0",
         capabilities = { "input-listener" }
     }
 end
@@ -32,6 +32,7 @@ end
 local function read_startup(pipe)
     -- A launcher or codec may print a warning before the helper's status line.
     for line in pipe:lines() do
+        line = line:gsub("\r$", "")
         local fps, url = line:match("^OK (%d+%.%d+) (http://127%.0%.0%.1:%d+/%x+%.mjpg)$")
         if url then return { url = url, fps = fps } end
         local message = line:match("^ERROR (.+)")
@@ -40,17 +41,25 @@ local function read_startup(pipe)
         if code == 142 then
             return nil, "Timed out waiting for the first two frames (8 seconds). Try a local copy."
         elseif code == 126 or code == 127 or code == 2 then
-            return nil, "Cannot launch the installed Python helper (exit " .. code .. "). Run ./install.sh."
+            return nil, "Cannot launch the installed Python helper (exit " .. code .. "). Run the installer again."
         elseif code then
             return nil, "The helper exited before starting playback (exit " .. code .. ")."
         elseif line:match("^OK ") then
             return nil, "Unexpected playback response. Update both the extension and its helper."
         end
     end
-    return nil, "The helper closed without a response. Run python3 check.py in the project folder."
+    return nil, "The helper closed without a response. Run check.py in the project folder."
 end
 
-local function start_helper(path)
+local function launch_command(path, windows)
+    if windows then
+        -- START returns immediately. Only pass hex to cmd.exe so even %VAR%
+        -- and shell operators in a filename are treated as literal UTF-8.
+        local hex = path:gsub(".", function(c) return string.format("%02x", c:byte()) end)
+        local dir = [[%APPDATA%\vlc\boomerang-playback\]]
+        return 'start "" /b "' .. dir .. 'venv\\Scripts\\python.exe" -I -X utf8 "' ..
+            dir .. 'boomerang.py" --hex-path ' .. hex .. ' <NUL'
+    end
     local dir = vlc.config.userdatadir() .. "/boomerang-playback"
     -- Python can fail before running the script under VLC's macOS locale.
     -- Use a portable locale for this child only and keep UTF-8 filenames.
@@ -58,8 +67,11 @@ local function start_helper(path)
         quote(dir .. "/boomerang.py") .. " " .. quote(path)
     -- Run in the background so closing the startup pipe never waits for
     -- playback to finish. Report failures even if Python cannot start.
-    local command = "( " .. helper .. " || printf '\\nEXIT %s\\n' \"$?\" ) </dev/null &"
-    local pipe = io.popen(command, "r")
+    return "( " .. helper .. " || printf '\\nEXIT %s\\n' \"$?\" ) </dev/null &"
+end
+
+local function start_helper(path, windows)
+    local pipe = io.popen(launch_command(path, windows), "r")
     if not pipe then return nil, "VLC could not open a pipe to the playback helper." end
     local stream, message = read_startup(pipe)
     pipe:close()
@@ -76,7 +88,9 @@ function activate()
     end
     local uri = item and item:uri()
     local path = uri and uri:match("^file:///") and vlc.strings.make_path(uri)
-    if not path or path:sub(1, 1) ~= "/" then
+    local windows = package.config:sub(1, 1) == "\\"
+    local absolute = windows and "^%a:[/\\]" or "^/"
+    if not path or not path:match(absolute) then
         return show_error("Open a local video, then select Boomerang Playback.")
     end
 
@@ -84,7 +98,7 @@ function activate()
     local source = vlc.playlist.current()
     local playing = status == "playing"
     if playing then vlc.playlist.pause() end
-    local stream, message = start_helper(path)
+    local stream, message = start_helper(path, windows)
     local stopped = vlc.playlist.status() == "stopped"
     if vlc.playlist.current() ~= source or stopped ~= (status == "stopped") then
         return vlc.deactivate()

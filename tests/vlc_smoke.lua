@@ -41,6 +41,25 @@ local function check_error(flag, expected)
     assert(#vlc.playlist.get("playlist").children == 1)
 end
 
+local function check_windows_launcher()
+    -- Check the Windows command without running cmd.exe on a Unix test host.
+    local config, make_path, popen = package.config, vlc.strings.make_path, io.popen
+    local filename = [[C:\Videos\café & %TEMP%.mp4]]
+    package.config = "\\"
+    vlc.strings.make_path = function() return filename end
+    io.popen = function(command)
+        assert(command:find([[start "" /b "%APPDATA%\vlc\boomerang-playback\venv\Scripts\python.exe"]], 1, true))
+        local hex = assert(command:match(" %-%-hex%-path (%x+) <NUL$"))
+        assert(hex:gsub("..", function(pair) return string.char(tonumber(pair, 16)) end) == filename)
+        return {
+            lines = function() return ("ERROR Windows test\r\n"):gmatch("[^\n]+") end,
+            close = function() end
+        }
+    end
+    check_error("windows", "Windows test")
+    package.config, vlc.strings.make_path, io.popen = config, make_path, popen
+end
+
 local function test()
     dofile(vlc.config.userdatadir() .. "/lua/extensions/boomerang.lua")
     assert(descriptor().title == "Boomerang Playback")
@@ -67,6 +86,7 @@ local function test()
     await(function() return not vlc.input.item() end)
     check_error("missing", "exit 127")
     check_error("timeout", "Timed out")
+    check_windows_launcher()
     start()
     deactivate()
     await(function() return not vlc.input.item() end)
