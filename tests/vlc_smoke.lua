@@ -1,0 +1,79 @@
+-- A VLC Lua interface can drive the extension headlessly. The GUI normally
+-- dispatches input changes and the deactivation request for us.
+local function wait(ms)
+    vlc.misc.mwait(vlc.misc.mdate() + ms * 1000)
+end
+
+local function await(predicate)
+    for i = 1, 100 do
+        if predicate() then return end
+        wait(50)
+    end
+    error("Timed out waiting for VLC")
+end
+
+local function start()
+    activate()
+    await(function()
+        local item = vlc.input.item()
+        return item and item:uri():match("^http://127%.0%.0%.1:")
+    end)
+    input_changed()
+end
+
+local function test()
+    dofile(vlc.config.userdatadir() .. "/lua/extensions/boomerang.lua")
+    assert(descriptor().title == "Boomerang Playback")
+    vlc.deactivate = deactivate
+    vlc.dialog = function() error("Unexpected extension error dialog") end
+    await(function() return vlc.input.item() and vlc.playlist.status() == "playing" end)
+    local original = vlc.playlist.current()
+    start()
+    local stream = vlc.input.item()
+    assert(#vlc.playlist.get("playlist").children == 2)
+    wait(2000)
+    assert(vlc.playlist.status() == "playing")
+    assert(stream:stats().displayed_pictures > 10)
+    vlc.playlist.pause()
+    await(function() return vlc.playlist.status() == "paused" end)
+    vlc.playlist.play()
+    await(function() return vlc.playlist.status() == "playing" end)
+    deactivate()
+    await(function() return vlc.playlist.status() == "stopped" end)
+    local items = vlc.playlist.get("playlist").children
+    assert(#items == 1 and items[1].id == original)
+
+    -- A lone clip is still available after it ends.
+    await(function() return not vlc.input.item() end)
+    start()
+    deactivate()
+    await(function() return not vlc.input.item() end)
+
+    -- Starting from pause works. Switching tracks must not stop the new one.
+    vlc.playlist.gotoitem(original)
+    await(function() return vlc.input.item() and vlc.playlist.status() == "playing" end)
+    vlc.playlist.pause()
+    await(function() return vlc.playlist.status() == "paused" end)
+    start()
+    local other = vlc.strings.make_uri(os.getenv("HOME") .. "/other.mp4")
+    vlc.playlist.add({{ path = other }})
+    await(function()
+        local item = vlc.input.item()
+        return item and item:uri() == other
+    end)
+    input_changed()
+    assert(vlc.playlist.status() == "playing")
+    assert(#vlc.playlist.get("playlist").children == 2)
+
+    -- The ordinary VLC Stop control must also remove the temporary item.
+    start()
+    vlc.playlist.stop()
+    await(function() return not vlc.input.item() end)
+    input_changed()
+    assert(#vlc.playlist.get("playlist").children == 2)
+    print("BOOMERANG TEST PASSED")
+end
+
+local ok, message = pcall(test)
+if not ok then print("BOOMERANG TEST FAILED", message) end
+vlc.misc.quit()

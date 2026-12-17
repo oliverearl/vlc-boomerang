@@ -1,0 +1,54 @@
+"""Run with the same virtual environment that provides PyAV to the helper."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from test_playback import brightness, make_clip
+
+
+ROOT = Path(__file__).resolve().parents[1]
+VLC = os.environ.get("VLC") or shutil.which("vlc")
+if not VLC and sys.platform == "darwin":
+    VLC = "/Applications/VLC.app/Contents/MacOS/VLC"
+
+
+@unittest.skipUnless(VLC and Path(VLC).is_file(), "VLC 3 is not installed")
+class VLCTests(unittest.TestCase):
+    def test_vlc_playback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            data = home / "share/vlc"
+            if sys.platform == "darwin":
+                data = home / "Library/Application Support/org.videolan.vlc"
+            helper = data / "boomerang-playback"
+            helper.mkdir(parents=True)
+            (helper / "venv").symlink_to(sys.prefix)
+            shutil.copy(ROOT / "boomerang.py", helper)
+            (data / "lua/extensions").mkdir(parents=True)
+            (data / "lua/intf").mkdir()
+            shutil.copy(ROOT / "boomerang.lua", data / "lua/extensions")
+            shutil.copy(ROOT / "tests/vlc_smoke.lua", data / "lua/intf")
+            clip = home / "A test's $(false) & #1.mp4"
+            make_clip(clip, fps=24)
+            make_clip(home / "other.mp4", fps=1)
+
+            result = subprocess.run(
+                [VLC, "--ignore-config", "--no-media-library", "--no-audio",
+                 "--vout=dummy", "--no-video-title-show", "--no-osd",
+                 "-I", "luaintf", "--lua-intf=vlc_smoke",
+                 "--video-filter=scene", "--scene-ratio=1", "--scene-format=png",
+                 "--scene-path=" + temp, str(clip)],
+                env=dict(os.environ, HOME=temp, XDG_DATA_HOME=str(home / "share")),
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertIn("BOOMERANG TEST PASSED", result.stdout, result.stdout + result.stderr)
+            # Check rendered frames, including both turns. Disregard any frames
+            # captured from the original MP4 before the extension took over.
+            levels = [brightness(str(p)) for p in sorted(home.glob("scene*.png"))]
+            sequence = [round((level / 255 * 219 + 16 - 32) / 32) for level in levels]
+            self.assertIn("012345432101234543210", "".join(map(str, sequence)), levels)
