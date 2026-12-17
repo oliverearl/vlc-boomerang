@@ -6,17 +6,23 @@ permissions:
 
 jobs:
   playback:
+    name: playback (${{ matrix.label || matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ['3.12']
+        include:
+          - os: ubuntu-latest
+            python: '3.9'
+            label: ubuntu-latest, Python 3.9
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - name: Install VLC for the playback test
         if: runner.os == 'Linux'
         run: |
