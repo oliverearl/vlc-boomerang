@@ -41,3 +41,7 @@ To uninstall, quit VLC and remove `lua/extensions/boomerang.lua` and
 - macOS — `~/Library/Application Support/org.videolan.vlc/`
 - Linux — `$XDG_DATA_HOME/vlc/` or `~/.local/share/vlc/`
 - Windows — `%APPDATA%\vlc\`
+
+## License
+
+[MIT](LICENSE)
