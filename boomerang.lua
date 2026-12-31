@@ -7,7 +7,7 @@ function descriptor()
         title = title,
         shortdesc = title,
         description = "Loop the current local video forwards and backwards without sound.",
-        version = "0.2.0",
+        version = "0.2.1",
         capabilities = { "input-listener" }
     }
 end
